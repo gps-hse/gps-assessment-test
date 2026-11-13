@@ -40,7 +40,10 @@ video#cam.pip{position:fixed;right:10px;bottom:10px;width:96px;border:2px solid 
 .fact{background:var(--sand);border-radius:8px;padding:10px}
 .fact b{display:block;font:600 18px Poppins,Arial,sans-serif;color:var(--brown)}
 .fact span{font-size:12px;color:var(--muted)}
-.qhead{display:flex;justify-content:space-between;font-size:13px;color:var(--muted);font-weight:600}
+.qhead{display:flex;justify-content:space-between;align-items:center;font-size:13px;color:var(--muted);font-weight:600}
+.qflag{width:auto;margin:0 8px 0 0;padding:4px 10px;font-size:12px;font-weight:700;border-radius:14px;background:#fff;color:#B0791A;border:1px dashed #B0791A;cursor:pointer}
+.qflag.on{background:#B0791A;color:#fff;border-style:solid}
+.qflag:disabled{opacity:.6}
 .tbar{height:8px;background:var(--line);border-radius:4px;overflow:hidden;margin:8px 0 16px}
 .tbar div{height:100%;background:var(--teal);width:100%}
 .qtext{font-size:17px;line-height:1.5;margin-bottom:6px;font-weight:500}
@@ -240,7 +243,7 @@ html.deep #sLogin{display:none!important}html.deep #sLoading{display:block!impor
 
   <!-- 5. Question -->
   <section id="sQuiz" class="card hidden">
-    <div class="qhead"><span id="qNum"></span><span id="qTime"></span></div>
+    <div class="qhead"><span id="qNum"></span><span><button type="button" id="qFlag" class="qflag hidden" title="Check test only: send this question to Further Review">&#9873; Flag</button> <span id="qTime"></span></span></div>
     <div class="tbar"><div id="qBar"></div></div>
     <div class="warnbox hidden" id="awayWarn">You left the assessment &ndash; this has been recorded.</div>
     <div class="qtext" id="qText"></div>
@@ -750,6 +753,7 @@ $('btnStart').addEventListener('click', async () => {
     S.page = r.page || S.page;
     if (r.isTest) $('testBanner').classList.remove('hidden');
     if (r.trial) $('practiceBanner').classList.remove('hidden');
+    S.check = !!r.check; S.flagged = {};
     S.inQuiz = true;
     (S.pending || []).forEach(x => logEvent(x[0], x[1], ''));
     S.pending = [];
@@ -880,6 +884,7 @@ function showQuestion(q) {
   $('quizErr').textContent = '';
   $('qNum').textContent = 'Question ' + q.seq + ' of ' + q.total;
   $('qText').textContent = q.text;
+  flagBtn();
   const box = $('qOpts');
   try { if (document.activeElement && document.activeElement.blur) document.activeElement.blur(); } catch (e) {}
   box.innerHTML = '';
@@ -904,6 +909,28 @@ function showQuestion(q) {
   updateTimer();
   S.tick = setInterval(updateTimer, 200);
 }
+
+/* Check tests only: flag a question - it goes to Further Review in the bank at once; click again to undo. */
+function flagBtn() {
+  const b = $('qFlag');
+  const on = !!(S.check && !S.aw && S.q);
+  b.classList.toggle('hidden', !on);
+  if (!on) return;
+  const f = !!S.flagged[S.q.seq];
+  b.classList.toggle('on', f);
+  b.disabled = false;
+  b.innerHTML = f ? '&#9873; Flagged &ndash; undo' : '&#9873; Flag';
+}
+$('qFlag').addEventListener('click', async () => {
+  if (!S.check || !S.q) return;
+  const seq = S.q.seq, want = !S.flagged[seq], b = $('qFlag');
+  b.disabled = true; b.textContent = want ? 'Flagging…' : 'Undoing…';
+  try {
+    const r = await api('flagQ', { token: S.token, seq: seq, on: want }, 2);
+    S.flagged[seq] = !!r.flagged;
+  } catch (e) { $('quizErr').textContent = 'Flag not saved: ' + (e.message || e); }
+  if (S.q && S.q.seq === seq) flagBtn();
+});
 
 function updateTimer() {
   const left = Math.max(0, (S.deadline - Date.now()) / 1000);
