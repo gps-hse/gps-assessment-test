@@ -246,6 +246,7 @@ html.deep #sLogin{display:none!important}html.deep #sLoading{display:block!impor
     <div class="qhead"><span id="qNum"></span><span><button type="button" id="qFlag" class="qflag hidden" title="Check test only: send this question to Further Review">&#9873; Flag</button> <span id="qTime"></span></span></div>
     <div class="tbar"><div id="qBar"></div></div>
     <div class="warnbox hidden" id="awayWarn">You left the assessment &ndash; this has been recorded.</div>
+    <div class="warnbox hidden" id="reloadWarn"><b>Your test page was closed.</b> <span id="reloadText"></span> <button type="button" id="reloadOk" style="width:auto;margin:8px 0 0;padding:6px 14px">OK, I understand</button></div>
     <div class="qtext" id="qText"></div>
     <div id="qOpts"></div>
     <div class="err" id="quizErr"></div>
@@ -754,6 +755,7 @@ $('btnStart').addEventListener('click', async () => {
     if (r.isTest) $('testBanner').classList.remove('hidden');
     if (r.trial) $('practiceBanner').classList.remove('hidden');
     S.check = !!r.check; S.flagged = {};
+    if (r.reloaded) { $('reloadText').textContent = r.reloadNote || ''; $('reloadWarn').classList.remove('hidden'); }   // page was closed during a question (phone browser crash)
     S.inQuiz = true;
     (S.pending || []).forEach(x => logEvent(x[0], x[1], ''));
     S.pending = [];
@@ -904,6 +906,10 @@ function showQuestion(q) {
     const at = 2500 + Math.random() * Math.max(1000, (Number(q.remaining) - 5) * 1000);
     const label = 'Q' + q.seq;
     S.snapT = setTimeout(() => snapshot(label), at);
+    const every = Math.max(5, Number(S.page.snapEvery) || 15);
+    const t0 = Date.now();
+    clearInterval(S.snapI);
+    S.snapI = setInterval(() => { if (S.q && S.q.seq === q.seq) snapshot(label + '_t' + Math.round((Date.now() - t0) / 1000)); }, every * 1000);
   }
   clearInterval(S.tick);
   updateTimer();
@@ -921,6 +927,7 @@ function flagBtn() {
   b.disabled = false;
   b.innerHTML = f ? '&#9873; Flagged &ndash; undo' : '&#9873; Flag';
 }
+$('reloadOk').addEventListener('click', () => $('reloadWarn').classList.add('hidden'));
 $('qFlag').addEventListener('click', async () => {
   if (!S.check || !S.q) return;
   const seq = S.q.seq, want = !S.flagged[seq], b = $('qFlag');
@@ -946,6 +953,7 @@ async function answer(key, btn) {
   if (S.aw) return awAnswer(key, btn);
   clearInterval(S.tick);
   clearTimeout(S.snapT);
+  clearInterval(S.snapI);
   if (btn) btn.classList.add('sel');
   Array.prototype.forEach.call(document.querySelectorAll('.opt'), b => { b.disabled = true; });
   stopClip();
@@ -969,8 +977,17 @@ async function answer(key, btn) {
 }
 
 /* ===== Recording ===== */
+/* Each question is recorded in short pieces (VIDEO_PIECE_SEC, default 15 s), each uploaded as soon as it ends:
+   Q07_video, Q07-015_video, Q07-030_video … - if the page closes, only the last few seconds are lost. */
 function startClip(seq) {
   if (!S.stream || S.page.video === false || !window.MediaRecorder) return;
+  S.clipStart = performance.now();
+  S.clipSeq = seq;
+  S.clipGen = (S.clipGen || 0) + 1;
+  startPiece(seq, 0, S.clipGen);
+}
+
+function startPiece(seq, from, gen) {
   const chunks = [];
   let rec;
   try {
@@ -979,15 +996,22 @@ function startClip(seq) {
   rec.ondataavailable = e => { if (e.data && e.data.size) chunks.push(e.data); };
   rec.onstop = () => {
     const blob = new Blob(chunks, { type: (rec.mimeType || S.mime || 'video/webm').split(';')[0] });
-    upload(blob, 'Q' + String(seq).padStart(2, '0') + '_video.' + S.ext);
+    if (blob.size) upload(blob, 'Q' + String(seq).padStart(2, '0') + (from ? '-' + String(from).padStart(3, '0') : '') + '_video.' + S.ext);
   };
   rec.start(1000);
   S.recorder = rec;
-  S.clipStart = performance.now();
-  S.clipSeq = seq;
+  const len = Math.max(5, Number(S.page.videoPiece) || 15);
+  clearTimeout(S.pieceT);
+  S.pieceT = setTimeout(() => {
+    if (S.clipGen !== gen || S.recorder !== rec) return;
+    try { rec.stop(); } catch (e) {}
+    startPiece(seq, from + len, gen);
+  }, len * 1000);
 }
 
 function stopClip() {
+  clearTimeout(S.pieceT);
+  S.clipGen = (S.clipGen || 0) + 1;
   if (S.recorder && S.recorder.state !== 'inactive') { try { S.recorder.stop(); } catch (e) {} }
   S.recorder = null;
 }
@@ -1031,6 +1055,7 @@ async function finish() {
   clearInterval(S.camMon);
   clearInterval(S.faceT);
   clearTimeout(S.snapT);
+  clearInterval(S.snapI);
   $('awayWarn').classList.add('hidden');
   stopClip();
   S.clipStart = 0;
